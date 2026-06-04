@@ -1,0 +1,169 @@
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+
+local Toggles = _G.SharedData.Toggles
+local Settings = _G.SharedData.Settings
+local clickSimulationActive = false
+
+RunService.Heartbeat:Connect(function()
+    local Char = LocalPlayer.Character
+    if not Char then return end
+    local Hum = Char:FindFirstChildOfClass("Humanoid")
+    local HRP = Char:FindFirstChild("HumanoidRootPart")
+    
+    if Hum and HRP then
+        if Toggles.Fly and not Toggles.GhostFly then
+            HRP.Velocity = Vector3.zero
+            HRP.CFrame = HRP.CFrame + (Hum.MoveDirection * (Toggles.FlySpeed and Settings.FastFlySpeed or Settings.NormalFlySpeed) * 0.02)
+        elseif Toggles.GhostFly then
+            Hum.PlatformStand = true
+            Workspace.Gravity = 0
+            local moveVec = Hum.MoveDirection
+            if UserInputService:IsKeyDown(Enum.KeyCode.Space) or Hum.Jump then moveVec = moveVec + Vector3.new(0, 1, 0) end
+            HRP.Velocity = moveVec.Magnitude > 0 and (moveVec.Unit * Settings.GhostFlySpeed) or Vector3.zero
+        else
+            Hum.WalkSpeed = Toggles.WalkSpeed and Settings.FastWalkSpeed or Settings.NormalWalkSpeed
+        end
+        if Toggles.AntiVoid and HRP.Position.Y < -50 then
+            HRP.CFrame = CFrame.new(HRP.Position.X, 50, HRP.Position.Z)
+            HRP.Velocity = Vector3.zero
+        end
+    end
+
+    if Toggles.Noclip then
+        for _, part in pairs(Char:GetDescendants()) do
+            if part:IsA("BasePart") then part.CanCollide = false end
+        end
+    end
+
+    if Toggles["hitbox expander"] then
+        for _, p in pairs(Players:GetPlayers()) do
+            if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("Head") then
+                local head = p.Character.Head
+                head.Size = Vector3.new(_G.SharedData.HitboxSize, _G.SharedData.HitboxSize, _G.SharedData.HitboxSize)
+                head.Transparency = 0.6
+                head.Color = Color3.fromRGB(238, 190, 45)
+                head.CanCollide = false
+            end
+        end
+    end
+
+    local foundTargetThisFrame = false
+    if Toggles["aim assist"] or Toggles["silent aim"] or Toggles["auto shoot"] then
+        if _G.SharedData.ManualTargetOverride and _G.SharedData.ManualTargetOverride.Parent and _G.SharedData.ManualTargetOverride.Parent:FindFirstChildOfClass("Humanoid") and _G.SharedData.ManualTargetOverride.Parent:FindFirstChildOfClass("Humanoid").Health > 0 and _G.SharedData.CheckWallObstruction(_G.SharedData.ManualTargetOverride) then
+            _G.SharedData.SelectedTargetPart = _G.SharedData.ManualTargetOverride
+            foundTargetThisFrame = true
+        else
+            _G.SharedData.ManualTargetOverride = nil
+            local closestTarget = nil
+            local maxDist = math.huge
+            local center = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+            local CalculatedRadius = math.min(Camera.ViewportSize.X, Camera.ViewportSize.Y) * _G.SharedData.DynamicFovScale
+            for _, p in pairs(Players:GetPlayers()) do
+                if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild("Head") and p.Character:FindFirstChildOfClass("Humanoid") and p.Character:FindFirstChildOfClass("Humanoid").Health > 0 then
+                    local head = p.Character.Head
+                    local screenPos, onScreen = Camera:WorldToViewportPoint(head.Position)
+                    if onScreen then
+                        local dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+                        if dist < maxDist and dist <= CalculatedRadius and _G.SharedData.CheckWallObstruction(head) then
+                            maxDist = dist
+                            closestTarget = head
+                        end
+                    end
+                end
+            end
+            _G.SharedData.SelectedTargetPart = closestTarget
+            foundTargetThisFrame = closestTarget ~= nil
+        end
+    else
+        _G.SharedData.SelectedTargetPart = nil
+    end
+
+    if _G.SharedData.SelectedTargetPart and _G.SharedData.SelectedTargetPart.Parent then
+        if Toggles["aim assist"] then
+            Camera.CFrame = Camera.CFrame:Lerp(CFrame.lookAt(Camera.CFrame.Position, _G.SharedData.SelectedTargetPart.Position), _G.SharedData.AimSmoothness)
+        elseif Toggles["silent aim"] then
+            Camera.Focus = _G.SharedData.SelectedTargetPart.CFrame
+        end
+    end
+
+    if Toggles["auto shoot"] then
+        local targetLookRay = Camera:ViewportPointToRay(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+        local raycastParams = RaycastParams.new()
+        raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+        raycastParams.FilterDescendantsInstances = {Char, Camera}
+        local hitResult = Workspace:Raycast(targetLookRay.Origin, targetLookRay.Direction * 1000, raycastParams)
+        
+        local targetIsInCrosshair = false
+        if hitResult and hitResult.Instance then
+            local model = hitResult.Instance:FindFirstAncestorOfClass("Model")
+            if model and model:FindFirstChildOfClass("Humanoid") and Players:GetPlayerFromCharacter(model) ~= LocalPlayer then
+                targetIsInCrosshair = true
+            end
+        end
+
+        if targetIsInCrosshair and foundTargetThisFrame then
+            if not clickSimulationActive then
+                clickSimulationActive = true
+                pcall(function()
+                    local tool = Char:FindFirstChildOfClass("Tool")
+                    if tool then tool:Activate() end
+                end)
+            end
+        else
+            clickSimulationActive = false
+        end
+    else
+        clickSimulationActive = false
+    end
+
+    if Toggles.highlights then
+        for _, player in pairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer and player.Character then
+                local char = player.Character
+                local hl = char:FindFirstChild("EnemyHighlight")
+                if not hl then
+                    hl = Instance.new("Highlight")
+                    hl.Name = "EnemyHighlight"
+                    hl.FillColor = Color3.fromRGB(238, 190, 45) 
+                    hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+                    hl.FillTransparency = 0.4
+                    hl.Parent = char
+                end
+            end
+        end
+    end
+
+    if Toggles["line esp"] then
+        local CenterScreen = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+        for _, player in pairs(Players:GetPlayers()) do
+            if player ~= LocalPlayer and player.Character and player.Character:FindFirstChild("HumanoidRootPart") then
+                local ScreenPos, OnScreen = Camera:WorldToViewportPoint(player.Character.HumanoidRootPart.Position)
+                local LineFrame = _G.SharedData.TracerContainer:FindFirstChild(player.Name)
+                if OnScreen then
+                    if not LineFrame then
+                        LineFrame = Instance.new("Frame")
+                        LineFrame.Name = player.Name
+                        LineFrame.BackgroundColor3 = Color3.fromRGB(238, 190, 45)
+                        LineFrame.BorderSizePixel = 0
+                        LineFrame.AnchorPoint = Vector2.new(0.5, 0.5)
+                        LineFrame.Parent = _G.SharedData.TracerContainer
+                    end
+                    local endPos = Vector2.new(ScreenPos.X, ScreenPos.Y)
+                    local Distance = (endPos - CenterScreen).Magnitude
+                    LineFrame.Size = UDim2.new(0, Distance, 0, 2)
+                    LineFrame.Position = UDim2.new(0, (CenterScreen.X + endPos.X) / 2, 0, (CenterScreen.Y + endPos.Y) / 2)
+                    LineFrame.Rotation = math.deg(math.atan2(endPos.Y - CenterScreen.Y, endPos.X - CenterScreen.X))
+                    LineFrame.Visible = true
+                elseif LineFrame then
+                    LineFrame.Visible = false
+                end
+            end
+        end
+    end
+end)
+
